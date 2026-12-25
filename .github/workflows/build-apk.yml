@@ -24,17 +24,38 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Detect Gradle wrapper
+        id: gradle_check
+        run: |
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+            chmod +x ./gradlew
+            echo "cmd=./gradlew" >> "$GITHUB_OUTPUT"
+            echo "has_wrapper=true" >> "$GITHUB_OUTPUT"
+            echo "Using repository Gradle wrapper (./gradlew)."
+          else
+            echo "cmd=gradle" >> "$GITHUB_OUTPUT"
+            echo "has_wrapper=false" >> "$GITHUB_OUTPUT"
+            echo "Gradle wrapper not found in repository; installing Gradle 9.3.1."
+          fi
+
+      - name: Set up Gradle 9.3.1 (fallback when gradlew is absent)
+        if: steps.gradle_check.outputs.has_wrapper != 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Decode Firebase google-services.json from CI secret
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
+            if printf '%s' "$TRIMMED" | grep -q '^{'; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 --decode > app/google-services.json
+            fi
             echo "Injected app/google-services.json from secret."
           else
             echo "::warning::GOOGLE_SERVICES_JSON secret not set; building with repository config if present."
@@ -45,7 +66,9 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > debug.keystore
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > debug.keystore
           elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -storepass android \
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
@@ -53,10 +76,10 @@ jobs:
           fi
 
       - name: Compile & run JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ${{ steps.gradle_check.outputs.cmd }} :app:testDebugUnitTest --stacktrace
 
       - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ${{ steps.gradle_check.outputs.cmd }} :app:assembleDebug --stacktrace
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -66,20 +89,25 @@ jobs:
           retention-days: 14
 
       - name: Assemble Signed Release APK (when release secrets configured)
-        if: ${{ env.KEYSTORE_BASE64 != '' && env.STORE_PASSWORD != '' && env.KEY_PASSWORD != '' }}
+        id: release_build
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ github.workspace }}/release-upload-key.jks
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          ./gradlew :app:assembleRelease --stacktrace
-          rm -f "$KEYSTORE_PATH"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+            ${{ steps.gradle_check.outputs.cmd }} :app:assembleRelease --stacktrace
+            rm -f "$KEYSTORE_PATH"
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release signing secrets not set; skipping release APK build."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload Release APK artifact
-        if: ${{ success() }}
-        continue-on-error: true
+        if: steps.release_build.outputs.built == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: maya-release-apk
