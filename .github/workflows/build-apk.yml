@@ -25,15 +25,17 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Accept Android SDK licenses and ensure SDK 37 is available
+      - name: Accept Android SDK licenses and ensure SDK 36/37 are available
         run: |
           SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDK_MANAGER" ]; then
             yes | "$SDK_MANAGER" --licenses > /dev/null || true
             "$SDK_MANAGER" "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" || true
-          else
-            echo "::warning::sdkmanager not found at $SDK_MANAGER; relying on pre-installed SDK."
           fi
+          echo "Installed platforms:"
+          ls -1 "$ANDROID_HOME/platforms" 2>/dev/null || echo "(none listed)"
+          echo "Installed build-tools:"
+          ls -1 "$ANDROID_HOME/build-tools" 2>/dev/null || echo "(none listed)"
 
       - name: Detect Gradle wrapper
         id: gradle_check
@@ -55,7 +57,7 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Decode & validate Firebase google-services.json from CI secret
+      - name: Decode & validate Firebase google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
@@ -66,14 +68,30 @@ jobs:
             else
               printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 --decode > app/google-services.json
             fi
-            python3 -m json.tool app/google-services.json > /dev/null
-            echo "Validated app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          elif [ -f app/google-services.json ]; then
-            python3 -m json.tool app/google-services.json > /dev/null
-            echo "Using repository app/google-services.json."
-          else
-            echo "::warning::GOOGLE_SERVICES_JSON secret not set and app/google-services.json missing."
+            echo "Decoded app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ ! -f app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON secret is not set. Add GOOGLE_SERVICES_JSON in GitHub Actions Secrets (base64 or raw JSON) so default_web_client_id can be generated."
+            exit 1
           fi
+
+          python3 - <<'PY'
+          import json, sys
+          expected_pkg = "com.aistudio.mayaassistant.kqvrtx"
+          try:
+              with open("app/google-services.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"::error::app/google-services.json is not valid JSON: {exc}")
+              sys.exit(1)
+          packages = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if expected_pkg not in packages:
+              print(f"::error::google-services.json is missing package_name '{expected_pkg}'. Found: {packages}")
+              sys.exit(1)
+          print(f"Verified google-services.json contains package '{expected_pkg}'.")
+          PY
 
       - name: Ensure debug keystore exists for debug signing
         env:
@@ -90,9 +108,27 @@ jobs:
           fi
 
       - name: Assemble Debug APK
-        env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
-        run: ${{ steps.gradle_check.outputs.cmd }} :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if ! ${{ steps.gradle_check.outputs.cmd }} :app:assembleDebug \
+              --no-daemon --console=plain --stacktrace \
+              -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+              2>&1 | tee /tmp/assemble-debug.log; then
+            echo ""
+            echo "================ ROOT CAUSE SUMMARY ================"
+            grep -nE "^(FAILURE:|> Task .* FAILED|e: |Error:|Exception in thread|Caused by:|What went wrong:|\* Try:|  > )" /tmp/assemble-debug.log | tail -n 45 || true
+            echo "===================================================="
+            exit 1
+          fi
+
+      - name: Upload Debug build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assemble-debug-log
+          path: /tmp/assemble-debug.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -102,16 +138,27 @@ jobs:
           retention-days: 14
 
       - name: Run JVM unit tests
-        env:
-          GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
-        run: ${{ steps.gradle_check.outputs.cmd }} :app:testDebugUnitTest --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          if ! ${{ steps.gradle_check.outputs.cmd }} :app:testDebugUnitTest \
+              --no-daemon --console=plain --stacktrace \
+              -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
+              2>&1 | tee /tmp/test-debug.log; then
+            echo ""
+            echo "================ TEST ROOT CAUSE SUMMARY ================"
+            grep -nE "^(FAILURE:|> Task .* FAILED|e: |Error:|Exception in thread|Caused by:|What went wrong:|\* Try:|  > |.*FAILED$)" /tmp/test-debug.log | tail -n 45 || true
+            echo "========================================================="
+            exit 1
+          fi
 
       - name: Upload unit test report on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            /tmp/test-debug.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -122,11 +169,12 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ github.workspace }}/release-upload-key.jks
-          GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
-            ${{ steps.gradle_check.outputs.cmd }} :app:assembleRelease --no-daemon --stacktrace
+            ${{ steps.gradle_check.outputs.cmd }} :app:assembleRelease \
+              --no-daemon --console=plain --stacktrace \
+              -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
             rm -f "$KEYSTORE_PATH"
             echo "built=true" >> "$GITHUB_OUTPUT"
           else
