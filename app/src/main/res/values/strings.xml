@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Maya</string>
+    <string name="accessibility_service_label">Maya Context Reader</string>
+    <string name="accessibility_service_description">Reads visible WhatsApp messages only while Maya auto-drafting is enabled and consent is granted. Never reads passwords, banking apps, or other apps.</string>
+    <string name="notification_listener_label">Maya Message Listener</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="auth_headline">Meet Maya</string>
+    <string name="auth_subtitle">Context-aware Hinglish, Hindi &amp; English replies with strict privacy controls and human-in-the-loop approval.</string>
+    <string name="auth_privacy_note">Powered by Firebase AI Logic &amp; App Check. No API key required. Your rules and logs sync privately to your account.</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_rules">Automation</string>
+    <string name="nav_logs">Logs</string>
+    <string name="nav_settings">Settings</string>
+    <string name="kill_switch_active">Kill switch active — all automation paused</string>
+    <string name="kill_switch_ready">Automation armed with cooldown protection</string>
+    <string name="overlay_channel_name">Maya Live Status</string>
+    <string name="overlay_channel_desc">Shows when Maya is reading screen context, drafting replies, or awaiting your approval.</string>
+    <string name="overlay_reading">Maya is reading context…</string>
+    <string name="overlay_drafting">Maya is drafting a reply…</string>
+    <string name="overlay_waiting">Waiting for your approval</string>
+    <string name="overlay_idle">Maya is standing by</string>
+    <string name="overlay_paused">Maya paused (kill switch)</string>
+</resources>

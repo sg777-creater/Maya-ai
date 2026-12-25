@@ -1,0 +1,128 @@
+{
+  "entities": {
+    "UserConfig": {
+      "title": "UserConfig",
+      "description": "Per-user Maya assistant configuration, consent flags, and WhatsApp automation guardrails.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "User display name shown in Maya settings." },
+        "autoReplyEnabled": { "type": "boolean", "description": "Whether automated reply drafting/sending is enabled." },
+        "approvalMode": {
+          "type": "string",
+          "enum": ["REVIEW_FIRST", "AUTO_SEND_ALLOWLIST", "DRAFT_ONLY"],
+          "description": "How Maya handles generated replies before sending."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["HINGLISH", "HINDI", "ENGLISH", "AUTO_DETECT"],
+          "description": "Target reply language style."
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["FRIENDLY", "CASUAL", "PROFESSIONAL", "CONCISE"],
+          "description": "Conversational tone for generated replies."
+        },
+        "cooldownSeconds": { "type": "integer", "description": "Minimum cooldown between automated replies (5 to 3600 seconds)." },
+        "killSwitchActive": { "type": "boolean", "description": "Emergency pause that immediately stops all automation." },
+        "overlayEnabled": { "type": "boolean", "description": "Whether floating status indicator overlay is enabled." },
+        "accessibilityConsentGranted": { "type": "boolean", "description": "Explicit in-app consent for AccessibilityService context reading." },
+        "screenshotConsentGranted": { "type": "boolean", "description": "Explicit in-app consent for MediaProjection screen capture." },
+        "allowedContacts": { "type": "array", "description": "Bounded allowlist of contact names (max 50)." },
+        "allowedKeywords": { "type": "array", "description": "Bounded allowlist of trigger keywords (max 50)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "autoReplyEnabled",
+        "approvalMode",
+        "preferredLanguage",
+        "tone",
+        "cooldownSeconds",
+        "killSwitchActive",
+        "overlayEnabled",
+        "accessibilityConsentGranted",
+        "screenshotConsentGranted",
+        "allowedContacts",
+        "allowedKeywords",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AllowlistRule": {
+      "title": "AllowlistRule",
+      "description": "Per-contact or keyword automation allowlist rule with optional custom persona hint.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "ruleType": { "type": "string", "enum": ["CONTACT", "KEYWORD"], "description": "Whether this matches a contact or keyword." },
+        "value": { "type": "string", "description": "Contact name or trigger keyword." },
+        "customPersona": { "type": "string", "description": "Optional reply style note for this rule." },
+        "enabled": { "type": "boolean", "description": "Whether the rule is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "ruleType", "value", "enabled", "createdAt", "updatedAt"]
+    },
+    "ReplyLog": {
+      "title": "ReplyLog",
+      "description": "Captured message/screen context, AI reply suggestions, and approval status log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "sourceApp": { "type": "string", "description": "Origin app label such as WhatsApp or Screen Capture." },
+        "contactName": { "type": "string", "description": "Sender or chat title." },
+        "incomingMessage": { "type": "string", "description": "Captured incoming message or thread summary." },
+        "suggestedReplies": { "type": "array", "description": "AI-generated reply options (up to 5)." },
+        "selectedReply": { "type": "string", "description": "Chosen or edited reply text." },
+        "language": {
+          "type": "string",
+          "enum": ["HINGLISH", "HINDI", "ENGLISH", "AUTO_DETECT"],
+          "description": "Language of the generated reply."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING_APPROVAL", "APPROVED", "SENT", "DISMISSED", "BLOCKED_COOLDOWN", "DRAFT"],
+          "description": "Workflow state of the reply log item."
+        },
+        "hasScreenshot": { "type": "boolean", "description": "Whether a screenshot bitmap accompanied the analysis." },
+        "modelUsed": { "type": "string", "description": "Gemini model identifier used for generation." },
+        "confidence": { "type": "number", "description": "Estimated confidence score between 0 and 1." },
+        "reasoning": { "type": "string", "description": "Brief explanation of context interpretation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "sourceApp",
+        "contactName",
+        "incomingMessage",
+        "suggestedReplies",
+        "selectedReply",
+        "language",
+        "status",
+        "hasScreenshot",
+        "modelUsed",
+        "confidence",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserConfig" },
+      "description": "Stores each authenticated user's Maya configuration and privacy consents."
+    },
+    "/users/{userId}/rules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AllowlistRule" },
+      "description": "Stores per-user WhatsApp contact and keyword allowlist rules."
+    },
+    "/users/{userId}/replyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ReplyLog" },
+      "description": "Stores per-user captured context logs, reply drafts, and approval states."
+    }
+  }
+}

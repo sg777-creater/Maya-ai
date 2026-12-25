@@ -1,0 +1,188 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLanguage(lang) {
+      return lang is string && lang in ['HINGLISH', 'HINDI', 'ENGLISH', 'AUTO_DETECT'];
+    }
+
+    function isValidApprovalMode(mode) {
+      return mode is string && mode in ['REVIEW_FIRST', 'AUTO_SEND_ALLOWLIST', 'DRAFT_ONLY'];
+    }
+
+    function isValidTone(tone) {
+      return tone is string && tone in ['FRIENDLY', 'CASUAL', 'PROFESSIONAL', 'CONCISE'];
+    }
+
+    function isValidRuleType(ruleType) {
+      return ruleType is string && ruleType in ['CONTACT', 'KEYWORD'];
+    }
+
+    function isValidLogStatus(status) {
+      return status is string && status in ['PENDING_APPROVAL', 'APPROVED', 'SENT', 'DISMISSED', 'BLOCKED_COOLDOWN', 'DRAFT'];
+    }
+
+    function isValidStringList(list, maxItems) {
+      return list is list && list.size() <= maxItems && (list.size() == 0 || list[0] is string);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() <= 80 &&
+        data.autoReplyEnabled is bool &&
+        isValidApprovalMode(data.approvalMode) &&
+        isValidLanguage(data.preferredLanguage) &&
+        isValidTone(data.tone) &&
+        data.cooldownSeconds is int && data.cooldownSeconds >= 5 && data.cooldownSeconds <= 3600 &&
+        data.killSwitchActive is bool &&
+        data.overlayEnabled is bool &&
+        data.accessibilityConsentGranted is bool &&
+        data.screenshotConsentGranted is bool &&
+        isValidStringList(data.allowedContacts, 50) &&
+        isValidStringList(data.allowedKeywords, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAllowlistRule(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidRuleType(data.ruleType) &&
+        data.value is string && data.value.size() >= 1 && data.value.size() <= 80 &&
+        (!('customPersona' in data) || (data.customPersona is string && data.customPersona.size() <= 200)) &&
+        data.enabled is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReplyLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.sourceApp is string && data.sourceApp.size() >= 1 && data.sourceApp.size() <= 60 &&
+        data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 80 &&
+        data.incomingMessage is string && data.incomingMessage.size() >= 1 && data.incomingMessage.size() <= 2000 &&
+        isValidStringList(data.suggestedReplies, 5) &&
+        data.selectedReply is string && data.selectedReply.size() <= 1000 &&
+        isValidLanguage(data.language) &&
+        isValidLogStatus(data.status) &&
+        data.hasScreenshot is bool &&
+        data.modelUsed is string && data.modelUsed.size() >= 1 && data.modelUsed.size() <= 80 &&
+        data.confidence is number && data.confidence >= 0.0 && data.confidence <= 1.0 &&
+        (!('reasoning' in data) || (data.reasoning is string && data.reasoning.size() <= 400)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'autoReplyEnabled', 'approvalMode',
+          'preferredLanguage', 'tone', 'cooldownSeconds', 'killSwitchActive',
+          'overlayEnabled', 'accessibilityConsentGranted', 'screenshotConsentGranted',
+          'allowedContacts', 'allowedKeywords', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'autoReplyEnabled', 'approvalMode',
+          'preferredLanguage', 'tone', 'cooldownSeconds', 'killSwitchActive',
+          'overlayEnabled', 'accessibilityConsentGranted', 'screenshotConsentGranted',
+          'allowedContacts', 'allowedKeywords', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserConfig(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserConfig(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'autoReplyEnabled', 'approvalMode',
+          'preferredLanguage', 'tone', 'cooldownSeconds', 'killSwitchActive',
+          'overlayEnabled', 'accessibilityConsentGranted', 'screenshotConsentGranted',
+          'allowedContacts', 'allowedKeywords', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- /users/{userId}/rules/{ruleId} ---
+      match /rules/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(ruleId) &&
+          incoming().keys().hasAll(['userId', 'ruleType', 'value', 'enabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ruleType', 'value', 'customPersona', 'enabled', 'createdAt', 'updatedAt']) &&
+          isValidAllowlistRule(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(ruleId) &&
+          isValidAllowlistRule(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['ruleType', 'value', 'customPersona', 'enabled', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(ruleId);
+      }
+
+      // --- /users/{userId}/replyLogs/{logId} ---
+      match /replyLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(logId) &&
+          incoming().keys().hasAll([
+            'userId', 'sourceApp', 'contactName', 'incomingMessage',
+            'suggestedReplies', 'selectedReply', 'language', 'status',
+            'hasScreenshot', 'modelUsed', 'confidence', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'sourceApp', 'contactName', 'incomingMessage',
+            'suggestedReplies', 'selectedReply', 'language', 'status',
+            'hasScreenshot', 'modelUsed', 'confidence', 'reasoning', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidReplyLog(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(logId) &&
+          isValidReplyLog(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          existing().status != 'SENT' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['selectedReply', 'status', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+  }
+}

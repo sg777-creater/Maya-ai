@@ -1,0 +1,6 @@
+{
+  "name": "Maya",
+  "description": "Multimodal AI assistant for screen context understanding, Hinglish/Hindi/English smart replies, and safe WhatsApp reply automation with Firebase sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
